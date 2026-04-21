@@ -28,7 +28,7 @@ class GodotSceneParser:
         self.reporting_instance = None
         self.elements = {
             "ext_resource": {},
-            "sub_resource": [],
+            "sub_resource": {},
             "node": {},
             "connection": []
         }
@@ -112,6 +112,16 @@ class GodotSceneParser:
         # add the dictionary entry, using resource_id as the key ensures there is only one entry per id
         self.elements["ext_resource"][resource_id] = resource
 
+    # adds a dictionary entry to elements["ext_resource"] of the supplied resource with the resource id as the key
+    def append_sub_resources(self, resource):
+        # use re pattern matching to find the resource's id
+        pattern = re.compile(r'id="([_a-zA-Z0-9]+?)"')
+        match = re.search(pattern, resource)
+        resource_id = match.group(1)
+
+        # add the dictionary entry, using resource_id as the key ensures there is only one entry per id
+        self.elements["sub_resource"][resource_id] = resource
+
     # sets up self.elements based on if the user supplied path to an existing Godot scene
     def initialize_scene_elements(self):
         # get the user supplied path and get the file extension of the file in that path
@@ -145,6 +155,12 @@ class GodotSceneParser:
         # noinspection PyTypedDict
         self.elements["ext_resource"] = [
             update_and_return(x[1]) for x in sorted(self.elements["ext_resource"].items())
+        ]
+
+        # use the resource ids, assigned as dictionary keys, to sort and assign a list of external resources
+        # noinspection PyTypedDict
+        self.elements["sub_resource"] = [
+            update_and_return(x[1]) for x in self.elements["sub_resource"].items()
         ]
 
         self._end_reporting_instance()
@@ -795,6 +811,167 @@ class ArmatureObjectParser(ObjectToExport):
             f"{angle_line}"
         )
 
+class ActionsParser():
+    def __init__(self, actions):
+        self.actions = actions
+        self.autoplay_action = None
+
+        for action in self.actions:
+            if self.is_action_autoplay(action):
+                self.autoplay_action = action
+
+    def get_action_animation_name(self, action):
+        return action.name
+
+    def is_action_autoplay(self, action):
+        if action.get("autoplay"):
+            return action.get("autoplay")
+        else:
+            return False
+
+    def is_action_loop(self, action):
+        return action.use_cyclic
+
+    def get_action_animation_length(self, action):
+        fps = bpy.context.scene.render.fps
+        start_frame = action.frame_start
+        end_frame = action.frame_end
+
+        if action.frame_range:
+            start_frame = action.frame_range.x
+            end_frame = action.frame_range.y
+
+        if start_frame == end_frame:
+            return 0.001
+
+        return (end_frame - start_frame + 1.0) / fps
+
+    def data_path_to_node_path(self, data_path):
+        return data_path
+
+    def get_channelbag_keyframes(self, channelbag):
+        fps = bpy.context.scene.render.fps
+        keyframes = {}
+
+        for fcurve in channelbag.fcurves:
+            if fcurve.data_path not in keyframes:
+                keyframes[fcurve.data_path] = {}
+
+            for keyframe in fcurve.keyframe_points:
+                co = keyframe.co
+                time = co[0] / fps # convert frame to time
+
+                # prevent rounding erros on first frame
+                if co[0] == 1.0:
+                    time = 0.0
+
+                # create keyframe at this time if not done yet
+                if not time in keyframes[fcurve.data_path]:
+                    keyframes[fcurve.data_path][time] = {
+                        'time': time,
+                        'value': [],
+                    }
+
+                # append to value vector
+                keyframes[fcurve.data_path][time]['value'].append(co[1])
+
+        return keyframes
+
+    def animation_library(self):
+        action_strings = []
+
+        for action in self.actions:
+            animation_name = self.get_action_animation_name(action)
+            action_strings.append(f"&\"{animation_name}\": SubResource(\"Animation_{action.session_uid}\")")
+
+        return (
+            f"[sub_resource type=\"AnimationLibrary\" id=\"AnimationLibrary_1\"]\n"
+            "_data = {\n"
+            f"{',\n'.join(action_strings)}\n"
+            "}\n"
+            ""
+        )
+
+    def animation(self, action):
+        animation_name = self.get_action_animation_name(action)
+        animation_length = self.get_action_animation_length(action)
+        loop_mode = 0
+
+        if self.is_action_loop(action):
+            loop_mode = 1
+
+        tracks_string = ''
+        tracks = []
+
+        for layer in action.layers:
+            for strip in layer.strips:
+                for channelbag in strip.channelbags:
+                    keyframes = self.get_channelbag_keyframes(channelbag)
+
+                    for data_path in keyframes.keys():
+                        node_path = self.data_path_to_node_path(data_path)
+
+                        times = []
+                        values = []
+                        transitions = []
+
+                        for time in keyframes[data_path].keys():
+                            keyframe = keyframes[data_path][time]
+                            times.append(f"{keyframe['time']}")
+
+                            if len(keyframe['value']) == 1:
+                                values.append(f"{keyframe['value'][0]}")
+                            else:
+                                values.append(f"Vector2({keyframe['value'][0]}, {keyframe['value'][1]})")
+
+                            transitions.append(f"{1}")
+
+                        track = {
+                            'type': '"value"',
+                            'imported': 'false',
+                            'enabled': 'true',
+                            'path': f"NodePath(\"{node_path}\")",
+                            'interp': '2',
+                            'loop_wrap': 'true',
+                            'keys': (
+                                "{\n"
+                                f"\"times\": PackedFloat32Array({', '.join(times)}),\n"
+                                f"\"transitions\": PackedFloat32Array({', '.join(transitions)}),\n"
+                                f"\"update\": 0,\n"
+                                f"\"values\": [{', '.join(values)}]\n"
+                                "}"
+                            ),
+                        }
+
+                        tracks.append(track)
+
+        for i, track in enumerate(tracks):
+            for key in track.keys():
+                tracks_string += f"tracks/{i}/{key} = {track[key]}\n"
+
+        return (
+            f"[sub_resource type=\"Animation\" id=\"Animation_{action.session_uid}\"]\n"
+            f"resource_name = \"{animation_name}\"\n"
+            f"length = {animation_length}\n"
+            f"loop_mode = {loop_mode}\n"
+            f"{tracks_string}\n"
+            ""
+        )
+
+    def animation_player(self):
+        autoplay = ''
+
+        if self.autoplay_action:
+            action_name = self.get_action_animation_name(self.autoplay_action)
+            autoplay = f"autoplay = &\"{action_name}\""
+
+        return (
+            f"[node name=\"AnimationPlayer\" type=\"AnimationPlayer\" parent=\".\"]\n"
+            f"libraries/ = SubResource(\"AnimationLibrary_1\")\n"
+            f"{autoplay}\n"
+            ""
+        )
+
 
 # uses data gathered by the previous classes to write a new *.tscn file
 def write_godot_scene(new_file_path):
@@ -903,6 +1080,15 @@ def write_godot_scene(new_file_path):
                 reporting_instance.adjust_update_rate()
                 parsing_instance.append_nodes(object_parser.bone2d_node(bone))
             reporting_instance.end_sub_job()
+
+    if len(bpy.data.actions) > 0:
+        actions_parser_instance = ActionsParser(bpy.data.actions)
+
+        for action in actions_parser_instance.actions:
+       		parsing_instance.append_sub_resources(actions_parser_instance.animation(action))
+
+        parsing_instance.append_sub_resources(actions_parser_instance.animation_library())
+        parsing_instance.append_nodes(actions_parser_instance.animation_player())
 
     # parse the name of the new file, build the list of job titles, and calculate there totals
     new_file = new_file_path.split(os.sep)[-1]
