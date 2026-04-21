@@ -1168,14 +1168,14 @@ def write_godot_scene(new_file_path):
                 parsing_instance.append_nodes(object_parser.bone2d_node(bone))
             reporting_instance.end_sub_job()
 
-    if len(bpy.data.actions) > 0:
-        actions_parser_instance = ActionsParser(bpy.data.actions)
+    # if len(bpy.data.actions) > 0:
+    #     actions_parser_instance = ActionsParser(bpy.data.actions)
 
-        for action in actions_parser_instance.actions:
-       		parsing_instance.append_sub_resources(actions_parser_instance.animation(action))
+    #     for action in actions_parser_instance.actions:
+    #    		parsing_instance.append_sub_resources(actions_parser_instance.animation(action))
 
-        parsing_instance.append_sub_resources(actions_parser_instance.animation_library())
-        parsing_instance.append_nodes(actions_parser_instance.animation_player())
+    #     parsing_instance.append_sub_resources(actions_parser_instance.animation_library())
+    #     parsing_instance.append_nodes(actions_parser_instance.animation_player())
 
     # parse the name of the new file, build the list of job titles, and calculate there totals
     new_file = new_file_path.split(os.sep)[-1]
