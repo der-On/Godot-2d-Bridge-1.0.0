@@ -2,7 +2,10 @@ import bpy
 import re
 import os
 import bmesh
-from mathutils import Vector
+from mathutils import (
+    Vector,
+    Quaternion
+)
 from pathlib import Path
 from .gd2db_utilities import ProgressReporter
 
@@ -846,8 +849,71 @@ class ActionsParser():
 
         return (end_frame - start_frame + 1.0) / fps
 
+    def get_bone_path(self, bone):
+        bone_path = bone.name
+        _bone = bone
+
+        if _bone.parent:
+            while _bone.parent:
+                if _bone.parent:
+                    bone_path = _bone.parent.name + "/" + bone_path
+                    _bone = _bone.parent
+
+        return bone_path
+
+    def get_object_path(self, obj):
+        obj_path = obj.name
+        _obj = obj
+
+        if _obj.parent:
+            while _obj.parent:
+                if _obj.parent:
+                    obj_path = _obj.parent.name + "/" + obj_path
+                    _obj = _obj.parent
+
+        return obj_path
+
     def data_path_to_node_path(self, data_path):
-        return data_path
+        parts = data_path.split('.')
+
+        # we only support bone based animations yet
+        if len(parts) > 1:
+            property = parts[-1]
+            path = data_path[0:-(len(property) + 1)]
+        else:
+            return None
+
+        node_path = ''
+
+        # convert some props to godot properties
+        match property:
+            case 'location':
+                property = 'position'
+            case 'rotation_euler':
+                property = 'rotation'
+            case 'rotation_quaternion':
+                property = 'rotation'
+
+        # path references a bone
+        if "pose.bones[" in path:
+            # we naively only expect to have one "Armature" object this bone belongs to
+            pattern = re.compile(r'pose\.bones\["(.*)"\]')
+            match = re.search(pattern, path)
+            bone_name = match.group(1)
+            armature_object = bpy.context.scene.objects["Armature"]
+            bone = armature_object.data.bones[bone_name]
+
+            bone_path = self.get_bone_path(bone)
+            armature_path = self.get_object_path(armature_object)
+
+            node_path = armature_path + "/" + bone_path
+        else:
+            obj = bpy.context.scene.objects[path]
+            node_path = self.get_object_path(obj)
+
+        node_path = node_path + ':' + property
+
+        return node_path
 
     def get_channelbag_keyframes(self, channelbag):
         fps = bpy.context.scene.render.fps
@@ -911,18 +977,39 @@ class ActionsParser():
                     for data_path in keyframes.keys():
                         node_path = self.data_path_to_node_path(data_path)
 
+                        # ignore invalid data paths
+                        if node_path is None:
+                            continue
+
                         times = []
                         values = []
                         transitions = []
+                        property = data_path.split('.')[-1]
+                        path_parts = node_path.split(':', 1)
+                        bone_name = path_parts[0].split('/')[-1]
+                        print(property)
+
+                        # naively look for the bone in the "Armature" object
+                        armature = bpy.data.objects["Armature"]
+                        bone = armature.data.bones[bone_name]
+                        bone_rot = bone.matrix.to_euler()
 
                         for time in keyframes[data_path].keys():
                             keyframe = keyframes[data_path][time]
                             times.append(f"{keyframe['time']}")
 
-                            if len(keyframe['value']) == 1:
-                                values.append(f"{keyframe['value'][0]}")
-                            else:
-                                values.append(f"Vector2({keyframe['value'][0]}, {keyframe['value'][1]})")
+                            match property:
+                                case 'rotation_euler':
+                                    # only rotation along z axis is relevant
+                                    rot = -(keyframe['value'][2] + bone_rot.z + armature.rotation_euler.z + (radians(90)))
+                                    values.append(f"{rot}")
+                                case 'rotation_quaternion':
+                                    quat = Quaternion((keyframe['value'][0], keyframe['value'][1], keyframe['value'][2]))
+                                    euler = quat.to_euler()
+                                    rot = -(euler.z + bone_rot.z + armature.rotation_euler.z + (radians(90)))
+                                    values.append(f"{rot}")
+                                case 'position':
+                                    values.append(f"Vector2({keyframe['value'][0]}, {keyframe['value'][1]})")
 
                             transitions.append(f"{1}")
 
