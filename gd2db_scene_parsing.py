@@ -34,6 +34,7 @@ class GodotSceneParser:
         }
         self.godot_version = int(bpy.context.scene.godot_2d_bridge_tools.godot_version)
         self.gd_scene_format = self.get_gd_scene_format()
+        self.gd_project_root = None
 
     def get_gd_scene_format(self):
         if self.godot_version == 1:
@@ -112,10 +113,27 @@ class GodotSceneParser:
         # add the dictionary entry, using resource_id as the key ensures there is only one entry per id
         self.elements["ext_resource"][resource_id] = resource
 
+    def find_gd_project_root(self, dir):
+        project_file_path = os.path.join(dir, 'project.godot')
+
+        if os.path.exists(project_file_path):
+            return os.path.dirname(project_file_path)
+        else:
+            parent_dir = Path(dir).parent.absolute()
+            if parent_dir:
+                return self.find_gd_project_root(parent_dir)
+            else:
+                return dir
+
     # sets up self.elements based on if the user supplied path to an existing Godot scene
     def initialize_scene_elements(self):
         # get the user supplied path and get the file extension of the file in that path
         original_path = bpy.context.scene.godot_2d_bridge_tools.godot_scene
+
+        # detect godot project root
+        scene_dir = os.path.dirname(original_path)
+        self.gd_project_root = self.find_gd_project_root(scene_dir)
+
         file_extension = original_path.split(".")[-1]
 
         # check if the user supplied a valid path to an existing Godot scene and get the appropriate scene elements
@@ -414,7 +432,8 @@ class MeshObjectParser(ObjectToExport):
 
     # will save the image that is currently named in the gd2db_texture_image property of the mesh object, if any, and
     # calculate the appropriate resource id for the external resource
-    def save_texture(self, scene_path, parsing_instance):
+    def save_texture(self, project_path, scene_path, parsing_instance):
+        relative_path_to_project_root = os.path.relpath(scene_path, project_path)
 
         # get the image object, the full name of the image file, and calculate the filepath to save the image to
         image = bpy.data.images[self.obj.gd2db_texture_image]
@@ -425,7 +444,7 @@ class MeshObjectParser(ObjectToExport):
 
         # get the resource path string
         # used to check if the resource already exists in the scene and to parse new resource lines
-        self.resource_path = f"res://GD2DB_textures/{image_filename}"
+        self.resource_path = f"res://{relative_path_to_project_root}/GD2DB_textures/{image_filename}"
 
         # check if the external resource already exists as a dictionary entry and assign the key to self.resource_id
         for key, value in parsing_instance.elements["ext_resource"].items():
@@ -446,7 +465,11 @@ class MeshObjectParser(ObjectToExport):
 
         # change the image objects filepath and run the save function
         image.filepath_raw = image_filepath
-        image.save()
+
+        try:
+            image.save()
+        except:
+            print(f"Unable to render image {image_filepath}")
 
     # returns the external resource string based on the values in self.resource_path and self.resource_id
     def external_resource(self):
@@ -864,7 +887,7 @@ def write_godot_scene(new_file_path):
 
             # save the texture and parse the external resource if an image exists for this mesh
             if obj.gd2db_texture_image != "None":
-                object_parser.save_texture(new_file_path, parsing_instance)
+                object_parser.save_texture(parsing_instance.gd_project_root, new_file_path, parsing_instance)
                 parsing_instance.append_external_resources(object_parser.external_resource())
 
             # parse the Polygon2D node
