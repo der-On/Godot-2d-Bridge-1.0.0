@@ -433,18 +433,19 @@ class MeshObjectParser(ObjectToExport):
     # will save the image that is currently named in the gd2db_texture_image property of the mesh object, if any, and
     # calculate the appropriate resource id for the external resource
     def save_texture(self, project_path, scene_path, parsing_instance):
-        relative_path_to_project_root = os.path.relpath(scene_path, project_path)
-
         # get the image object, the full name of the image file, and calculate the filepath to save the image to
         image = bpy.data.images[self.obj.gd2db_texture_image]
-        image_filename = image.filepath.split(os.sep)[-1]
+        full_image_path = bpy.path.abspath(image.filepath)
+        relative_path_to_project_root = os.path.relpath(full_image_path, project_path)
+
+        #image_filename = image.filepath.split(os.sep)[-1]
         # images are saved to their own folder to avoid overwriting images that may be in the same directory of the
         # scene, but still mitigates duplicates from multiple exports
-        image_filepath = os.sep.join(scene_path.split(os.sep)[0:-1] + ["GD2DB_textures"] + [image_filename])
+        #image_filepath = os.sep.join(scene_path.split(os.sep)[0:-1] + ["GD2DB_textures"] + [image_filename])
 
         # get the resource path string
         # used to check if the resource already exists in the scene and to parse new resource lines
-        self.resource_path = f"res://{relative_path_to_project_root}/GD2DB_textures/{image_filename}"
+        self.resource_path = f"res://{relative_path_to_project_root}"
 
         # check if the external resource already exists as a dictionary entry and assign the key to self.resource_id
         for key, value in parsing_instance.elements["ext_resource"].items():
@@ -464,12 +465,13 @@ class MeshObjectParser(ObjectToExport):
         self.existing_ids.append(self.resource_id)
 
         # change the image objects filepath and run the save function
-        image.filepath_raw = image_filepath
+        # image.filepath_raw = image_filepath
 
-        try:
-            image.save()
-        except:
-            print(f"Unable to render image {image_filepath}")
+        # copy the image file to the new path
+        #try:
+        #    shutil.copyfile(image.filepath_raw, image_filepath)
+        #except:
+        #    print(f"Unable to copy image {image.filepath_raw} to {image_filepath}")
 
     # returns the external resource string based on the values in self.resource_path and self.resource_id
     def external_resource(self):
