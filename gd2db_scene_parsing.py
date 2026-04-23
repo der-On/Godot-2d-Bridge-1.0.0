@@ -2,6 +2,7 @@ import bpy
 import re
 import os
 import bmesh
+import pprint
 from mathutils import Vector
 from pathlib import Path
 from .gd2db_utilities import ProgressReporter
@@ -106,7 +107,7 @@ class GodotSceneParser:
     # adds a dictionary entry to elements["ext_resource"] of the supplied resource with the resource id as the key
     def append_external_resources(self, resource):
         # use re pattern matching to find the resource's id
-        pattern = re.compile(r"id=(\d+?)")
+        pattern = re.compile(r"id=(\d+)")
         match = re.search(pattern, resource)
         resource_id = int(match.group(1))
 
